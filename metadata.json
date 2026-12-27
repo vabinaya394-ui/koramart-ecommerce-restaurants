@@ -1,0 +1,6 @@
+{
+  "name": "KoraMart",
+  "description": "Dynamic e-commerce marketplace for retail products and local restaurant menus with cart, Cash-on-Delivery ordering, and an admin management panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
