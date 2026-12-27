@@ -6,7 +6,7 @@ import {
   type CartEntry,
   type Order,
 } from '../types.ts';
-import { auth } from '../lib/firebase.ts';
+import { apiPlaceOrder } from '../lib/api.ts';
 import { formatDateTime, formatINR } from '../utils/format.ts';
 
 interface CartDrawerProps {
@@ -68,43 +68,22 @@ export function CartDrawer({
     setSubmitting(true);
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-      };
-      if (auth.currentUser) {
-        try {
-          const token = await auth.currentUser.getIdToken();
-          headers['Authorization'] = `Bearer ${token}`;
-        } catch {
-          // guest order fallback
-        }
-      }
-
-      const res = await fetch('/api/orders', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          customerName,
-          customerPhone,
-          customerEmail,
-          shippingAddress,
-          city,
-          postalCode,
-          notes,
-          items: cart.map((c) => ({
-            itemType: c.itemType,
-            itemId: c.itemId,
-            quantity: c.quantity,
-          })),
-        }),
+      const order = await apiPlaceOrder({
+        customerName,
+        customerPhone,
+        customerEmail,
+        shippingAddress,
+        city,
+        postalCode,
+        notes,
+        items: cart.map((c) => ({
+          itemType: c.itemType,
+          itemId: c.itemId,
+          quantity: c.quantity,
+        })),
       });
 
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Could not place your order.');
-      }
-
-      setConfirmedOrder(data.order as Order);
+      setConfirmedOrder(order);
       setStep('success');
       setCustomerName('');
       setCustomerPhone('');
@@ -113,7 +92,7 @@ export function CartDrawer({
       setCity('');
       setPostalCode('');
       setNotes('');
-      onOrderPlaced(data.order as Order);
+      onOrderPlaced(order);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong.');
     } finally {

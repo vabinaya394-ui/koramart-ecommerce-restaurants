@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { LogOut, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { authFetch, logOut, signInWithGoogle } from '../lib/firebase.ts';
+import { logOut, signInWithGoogle } from '../lib/firebase.ts';
+import {
+  apiAdminDelete,
+  apiAdminLoadAll,
+  apiAdminSaveMenuItem,
+  apiAdminSaveProduct,
+  apiAdminSaveRestaurant,
+  apiAdminUpdateOrderStatus,
+  isStandaloneMode,
+} from '../lib/api.ts';
 import {
   ORDER_STATUSES,
   type AdminStats,
@@ -21,6 +30,7 @@ import {
 interface AdminPanelProps {
   currentUser: AppUser | null;
   authLoading: boolean;
+  standaloneMode: boolean;
   onAuthRefresh: () => void;
   onCatalogChanged: () => void;
 }
@@ -70,9 +80,11 @@ const INPUT_CLASS =
 export function AdminPanel({
   currentUser,
   authLoading,
+  standaloneMode,
   onAuthRefresh,
   onCatalogChanged,
 }: AdminPanelProps) {
+  const [standaloneAdmin, setStandaloneAdmin] = useState(false);
   const [tab, setTab] = useState<AdminTab>('products');
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
@@ -108,42 +120,30 @@ export function AdminPanel({
     setTimeout(() => setFeedback(''), 3500);
   };
 
+  const effectiveAdmin =
+    (standaloneMode || isStandaloneMode()) && standaloneAdmin
+      ? { email: 'Local Store Admin', role: 'admin' as const }
+      : currentUser;
+
+  const isEffectiveAdmin = effectiveAdmin?.role === 'admin';
+
   const loadAdminData = useCallback(async () => {
-    if (!currentUser || currentUser.role !== 'admin') return;
+    if (!isEffectiveAdmin) return;
     setLoadingData(true);
     setError('');
     try {
-      const [statsRes, prodRes, restRes, menuRes, ordRes] = await Promise.all([
-        authFetch('/api/admin/stats'),
-        authFetch('/api/admin/products'),
-        fetch('/api/restaurants'),
-        fetch('/api/menu-items'),
-        authFetch('/api/admin/orders'),
-      ]);
-
-      const [statsData, prodData, restData, menuData, ordData] = await Promise.all([
-        statsRes.json(),
-        prodRes.json(),
-        restRes.json(),
-        menuRes.json(),
-        ordRes.json(),
-      ]);
-
-      if (!statsRes.ok) throw new Error(statsData.error || 'Failed to load stats.');
-      if (!prodRes.ok) throw new Error(prodData.error || 'Failed to load products.');
-      if (!ordRes.ok) throw new Error(ordData.error || 'Failed to load orders.');
-
-      setStats(statsData.stats);
-      setProducts(prodData.products ?? []);
-      setRestaurants(restData.restaurants ?? []);
-      setMenuItems(menuData.menuItems ?? []);
-      setOrders(ordData.orders ?? []);
+      const data = await apiAdminLoadAll();
+      setStats(data.stats);
+      setProducts(data.products);
+      setRestaurants(data.restaurants);
+      setMenuItems(data.menuItems);
+      setOrders(data.orders);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load admin dashboard.');
     } finally {
       setLoadingData(false);
     }
-  }, [currentUser]);
+  }, [isEffectiveAdmin]);
 
   useEffect(() => {
     loadAdminData();
@@ -163,6 +163,10 @@ export function AdminPanel({
   };
 
   const handleSignOut = async () => {
+    if (standaloneAdmin) {
+      setStandaloneAdmin(false);
+      return;
+    }
     await logOut();
     onAuthRefresh();
   };
@@ -209,15 +213,7 @@ export function AdminPanel({
     };
 
     try {
-      const res = await authFetch(
-        editingProductId ? `/api/admin/products/${editingProductId}` : '/api/admin/products',
-        {
-          method: editingProductId ? 'PUT' : 'POST',
-          body: JSON.stringify(payload),
-        },
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not save product.');
+      await apiAdminSaveProduct(editingProductId, payload);
       setProductModalOpen(false);
       await loadAdminData();
       onCatalogChanged();
@@ -253,17 +249,7 @@ export function AdminPanel({
     e.preventDefault();
     setError('');
     try {
-      const res = await authFetch(
-        editingRestaurantId
-          ? `/api/admin/restaurants/${editingRestaurantId}`
-          : '/api/admin/restaurants',
-        {
-          method: editingRestaurantId ? 'PUT' : 'POST',
-          body: JSON.stringify(restaurantForm),
-        },
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not save restaurant.');
+      await apiAdminSaveRestaurant(editingRestaurantId, restaurantForm);
       setRestaurantModalOpen(false);
       await loadAdminData();
       onCatalogChanged();
@@ -302,19 +288,11 @@ export function AdminPanel({
     e.preventDefault();
     setError('');
     try {
-      const res = await authFetch(
-        editingMenuId ? `/api/admin/menu-items/${editingMenuId}` : '/api/admin/menu-items',
-        {
-          method: editingMenuId ? 'PUT' : 'POST',
-          body: JSON.stringify({
-            ...menuForm,
-            restaurantId: Number(menuForm.restaurantId),
-            price: Number(menuForm.price),
-          }),
-        },
-      );
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not save menu item.');
+      await apiAdminSaveMenuItem(editingMenuId, {
+        ...menuForm,
+        restaurantId: Number(menuForm.restaurantId),
+        price: Number(menuForm.price),
+      });
       setMenuModalOpen(false);
       await loadAdminData();
       onCatalogChanged();
@@ -327,12 +305,7 @@ export function AdminPanel({
   const changeOrderStatus = async (orderId: number, status: string) => {
     setError('');
     try {
-      const res = await authFetch(`/api/admin/orders/${orderId}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ status }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not update status.');
+      await apiAdminUpdateOrderStatus(orderId, status);
       await loadAdminData();
       showNotice(`Order updated to ${status}.`);
     } catch (err) {
@@ -343,18 +316,8 @@ export function AdminPanel({
   const executeDelete = async () => {
     if (!confirmDelete) return;
     setError('');
-    const endpointMap: Record<AdminTab, string> = {
-      products: `/api/admin/products/${confirmDelete.id}`,
-      restaurants: `/api/admin/restaurants/${confirmDelete.id}`,
-      menu: `/api/admin/menu-items/${confirmDelete.id}`,
-      orders: `/api/admin/orders/${confirmDelete.id}`,
-    };
     try {
-      const res = await authFetch(endpointMap[confirmDelete.type], {
-        method: 'DELETE',
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Delete failed.');
+      await apiAdminDelete(confirmDelete.type, confirmDelete.id);
       setConfirmDelete(null);
       await loadAdminData();
       onCatalogChanged();
@@ -364,7 +327,9 @@ export function AdminPanel({
     }
   };
 
-  if (authLoading) {
+  const inStandalone = standaloneMode || isStandaloneMode();
+
+  if (authLoading && !inStandalone) {
     return (
       <section className="max-w-[1200px] mx-auto px-6 py-20 text-center text-sm text-[#64748b] dark:text-[#94a3b8]">
         Checking session...
@@ -372,7 +337,7 @@ export function AdminPanel({
     );
   }
 
-  if (!currentUser) {
+  if (!effectiveAdmin) {
     return (
       <section className="max-w-md mx-auto px-6 py-20">
         <div className="bg-white dark:bg-[#111827] rounded-2xl border border-[#e3e7ee] dark:border-[#1e293b] p-8 text-center">
@@ -380,28 +345,49 @@ export function AdminPanel({
             Store Admin
           </h1>
           <p className="mt-2.5 text-sm text-[#64748b] dark:text-[#94a3b8] leading-relaxed">
-            Sign in with Google to add, edit, and delete products, restaurants, menu items, and
-            manage Cash on Delivery orders.
+            {inStandalone
+              ? 'Open the admin dashboard to add, edit, and delete products, restaurants, menu items, and manage Cash on Delivery orders.'
+              : 'Sign in with Google to add, edit, and delete products, restaurants, menu items, and manage Cash on Delivery orders.'}
           </p>
           {error && (
             <div className="mt-4 p-3 rounded-lg bg-[#fef2f2] dark:bg-[#450a0a] border border-[#fecaca] dark:border-[#991b1b] text-xs text-[#991b1b] dark:text-[#fca5a5]">
               {error}
             </div>
           )}
-          <button
-            type="button"
-            onClick={handleGoogleSignIn}
-            disabled={signingIn}
-            className="mt-6 w-full h-11 rounded-lg bg-[#2874f0] hover:bg-[#1857c2] disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer"
-          >
-            {signingIn ? 'Signing in...' : 'Sign in with Google'}
-          </button>
+          {inStandalone ? (
+            <div className="mt-6 space-y-2.5">
+              <button
+                type="button"
+                onClick={() => setStandaloneAdmin(true)}
+                className="w-full h-11 rounded-lg bg-[#2874f0] hover:bg-[#1857c2] text-white text-sm font-bold transition-colors cursor-pointer"
+              >
+                Enter Admin Mode
+              </button>
+              <button
+                type="button"
+                onClick={handleGoogleSignIn}
+                disabled={signingIn}
+                className="w-full h-10 rounded-lg border border-[#e3e7ee] dark:border-[#334155] text-xs font-semibold text-[#475569] dark:text-[#cbd5e1] hover:bg-[#f8fafc] dark:hover:bg-[#1e293b] disabled:opacity-60 transition-colors cursor-pointer"
+              >
+                {signingIn ? 'Signing in...' : 'Sign in with Google'}
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              disabled={signingIn}
+              className="mt-6 w-full h-11 rounded-lg bg-[#2874f0] hover:bg-[#1857c2] disabled:opacity-60 text-white text-sm font-bold transition-colors cursor-pointer"
+            >
+              {signingIn ? 'Signing in...' : 'Sign in with Google'}
+            </button>
+          )}
         </div>
       </section>
     );
   }
 
-  if (currentUser.role !== 'admin') {
+  if (effectiveAdmin.role !== 'admin') {
     return (
       <section className="max-w-md mx-auto px-6 py-20">
         <div className="bg-white dark:bg-[#111827] rounded-2xl border border-[#e3e7ee] dark:border-[#1e293b] p-8 text-center">
@@ -410,7 +396,7 @@ export function AdminPanel({
           </h1>
           <p className="mt-2.5 text-sm text-[#64748b] dark:text-[#94a3b8] leading-relaxed">
             You are signed in as{' '}
-            <strong className="text-[#172337] dark:text-[#f1f5f9]">{currentUser.email}</strong>,
+            <strong className="text-[#172337] dark:text-[#f1f5f9]">{effectiveAdmin.email}</strong>,
             which is registered as a customer account.
           </p>
           <button
@@ -439,7 +425,7 @@ export function AdminPanel({
             Admin Panel
           </h1>
           <p className="mt-1.5 text-sm text-[#64748b] dark:text-[#94a3b8]">
-            Signed in as {currentUser.email} · Manage database catalog and customer orders
+            {effectiveAdmin.email} · Manage catalog items and customer orders
           </p>
         </div>
         <button

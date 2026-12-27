@@ -1,3 +1,5 @@
+import { BUNDLED_HERO_IMAGE } from '../lib/assets.ts';
+
 export function formatINR(amount: number): string {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
@@ -75,7 +77,7 @@ export const CURATED_IMAGE_OPTIONS = [
   },
 ];
 
-export const HERO_IMAGE_URL = '/src/assets/images/hero_market_dining_1798350513706.jpg';
+export const HERO_IMAGE_URL = BUNDLED_HERO_IMAGE;
 
 export function dietaryLabel(dietary: string): string {
   if (dietary === 'vegan') return 'Vegan';

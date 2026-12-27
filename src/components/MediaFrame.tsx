@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Coffee,
   Headphones,
@@ -7,6 +7,7 @@ import {
   ShoppingBag,
   UtensilsCrossed,
 } from 'lucide-react';
+import { resolveImageUrl } from '../lib/assets.ts';
 
 interface MediaFrameProps {
   src?: string;
@@ -58,9 +59,14 @@ export function MediaFrame({
   className = '',
   imgClassName = '',
 }: MediaFrameProps) {
+  const resolvedSrc = resolveImageUrl(src);
   const [failed, setFailed] = useState(false);
 
-  if (!src || failed) {
+  useEffect(() => {
+    setFailed(false);
+  }, [resolvedSrc]);
+
+  if (!resolvedSrc || failed) {
     const Icon = getCategoryIcon(category || label || alt);
     const isFood = tone === 'food';
     return (
@@ -101,7 +107,7 @@ export function MediaFrame({
 
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       onError={() => setFailed(true)}

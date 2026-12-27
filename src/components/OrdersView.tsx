@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { Check, Printer, Search } from 'lucide-react';
 import { auth } from '../lib/firebase.ts';
+import { apiLookupOrders, isStandaloneMode } from '../lib/api.ts';
 import type { Order } from '../types.ts';
 import { formatDateTime, formatINR, statusBadgeClasses } from '../utils/format.ts';
 
@@ -32,37 +33,15 @@ export function OrdersView({ recentOrders }: OrdersViewProps) {
     setLoading(true);
     setError('');
     try {
-      const params = new URLSearchParams();
-      if (orderQuery && orderQuery.trim()) {
-        const val = orderQuery.trim();
-        if (/^km-/i.test(val)) {
-          params.set('orderNumber', val);
-        } else {
-          params.set('phone', val);
-        }
-      }
-
-      const headers: Record<string, string> = {};
-      if (auth.currentUser) {
-        try {
-          const token = await auth.currentUser.getIdToken();
-          headers['Authorization'] = `Bearer ${token}`;
-        } catch {
-          // guest lookup
-        }
-      }
-
-      if (!params.toString() && !headers['Authorization']) {
+      const hasQuery = Boolean(orderQuery && orderQuery.trim());
+      if (!hasQuery && !auth.currentUser && !isStandaloneMode()) {
         setOrders(recentOrders);
         setLoading(false);
         return;
       }
 
-      const res = await fetch(`/api/orders/lookup?${params.toString()}`, { headers });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not load orders.');
-      const fetched = (data.orders ?? []) as Order[];
-      if (orderQuery && orderQuery.trim()) {
+      const fetched = await apiLookupOrders(orderQuery);
+      if (hasQuery) {
         setOrders(fetched);
         setHasSearched(true);
       } else {

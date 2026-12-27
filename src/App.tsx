@@ -15,6 +15,13 @@ import {
   Sun,
 } from 'lucide-react';
 import { auth, authFetch } from './lib/firebase.ts';
+import {
+  apiGetRestaurantWithMenu,
+  apiListMenuItems,
+  apiListProducts,
+  apiListRestaurants,
+  isStandaloneMode,
+} from './lib/api.ts';
 import type {
   AppUser,
   CartEntry,
@@ -94,6 +101,7 @@ export default function App() {
 
   const [currentUser, setCurrentUser] = useState<AppUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const [standalone, setStandalone] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -133,21 +141,15 @@ export default function App() {
     setLoadingCatalog(true);
     setCatalogError('');
     try {
-      const [pRes, rRes, mRes] = await Promise.all([
-        fetch('/api/products'),
-        fetch('/api/restaurants'),
-        fetch('/api/menu-items'),
+      const [loadedProducts, loadedRestaurants, loadedMenuItems] = await Promise.all([
+        apiListProducts(),
+        apiListRestaurants(),
+        apiListMenuItems(),
       ]);
-      const [pData, rData, mData] = await Promise.all([
-        pRes.json(),
-        rRes.json(),
-        mRes.json(),
-      ]);
-      if (!pRes.ok) throw new Error(pData.error || 'Could not load products.');
-      if (!rRes.ok) throw new Error(rData.error || 'Could not load restaurants.');
-      setProducts(pData.products ?? []);
-      setRestaurants(rData.restaurants ?? []);
-      setAllMenuItems(mData.menuItems ?? []);
+      setProducts(loadedProducts);
+      setRestaurants(loadedRestaurants);
+      setAllMenuItems(loadedMenuItems);
+      setStandalone(isStandaloneMode());
     } catch (err) {
       setCatalogError(err instanceof Error ? err.message : 'Unable to connect to catalog.');
     } finally {
@@ -156,6 +158,11 @@ export default function App() {
   }, []);
 
   const syncUserProfile = useCallback(async () => {
+    if (isStandaloneMode()) {
+      setCurrentUser(null);
+      setAuthLoading(false);
+      return;
+    }
     if (!auth.currentUser) {
       setCurrentUser(null);
       setAuthLoading(false);
@@ -164,7 +171,8 @@ export default function App() {
     setAuthLoading(true);
     try {
       const res = await authFetch('/api/auth/me');
-      if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
         const data = await res.json();
         setCurrentUser(data.user as AppUser);
       } else {
@@ -191,10 +199,9 @@ export default function App() {
   const openRestaurantMenu = async (restaurantId: number) => {
     setCatalogError('');
     try {
-      const res = await fetch(`/api/restaurants/${restaurantId}`);
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not load menu.');
-      setActiveRestaurant(data.restaurant as RestaurantWithMenu);
+      const restaurant = await apiGetRestaurantWithMenu(restaurantId);
+      setStandalone(isStandaloneMode());
+      setActiveRestaurant(restaurant);
       setView('restaurants');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
@@ -655,6 +662,7 @@ export default function App() {
           <AdminPanel
             currentUser={currentUser}
             authLoading={authLoading}
+            standaloneMode={standalone}
             onAuthRefresh={syncUserProfile}
             onCatalogChanged={loadCatalog}
           />
